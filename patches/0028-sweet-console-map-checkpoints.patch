@@ -1,7 +1,7 @@
-Subject: [PATCH] SWEET: trace PE_create_console and framebuffer mapping
+Subject: [PATCH] SWEET: trace PE_create_console, panic-log probing and framebuffer mapping
 
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index 2d9c067..7e51185 100644
+index 2d9c067..cd2888c 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
 @@ -2818,6 +2818,10 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
@@ -9,7 +9,7 @@ index 2d9c067..7e51185 100644
  	uint32_t delay;
  
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+	sweet_fb_mark(0, 6, 0xff00ff00);        /* green: initialize_screen entered */
++	sweet_fb_mark(0, 3, 0xff00ff00);        /* green: initialize_screen entered */
 +#endif
 +
  	if (boot_vinfo) {
@@ -20,7 +20,7 @@ index 2d9c067..7e51185 100644
  		newVideoVirt = boot_vinfo->v_baseAddr;
  		makeMapping = (kernel_map == VM_MAP_NULL) || (0 != (1 & newVideoVirt));
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+		sweet_fb_mark(1, 6, makeMapping ? 0xff0000ff : 0xffffff00); /* blue: map, yellow: already mapped */
++		sweet_fb_mark(1, 3, makeMapping ? 0xff0000ff : 0xffffff00); /* blue: map, yellow: already mapped */
 +#endif
  		if (makeMapping) {
  			newVideoVirt = 0;
@@ -30,12 +30,12 @@ index 2d9c067..7e51185 100644
  					newMapSize = (unsigned int) round_page(new_vinfo.v_height * new_vinfo.v_rowbytes);                      /* Remember size */
  				}
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+				sweet_fb_mark(2, 6, 0xffffffff);        /* white: before ml_io_map_unmappable */
++				sweet_fb_mark(2, 3, 0xffffffff);        /* white: before ml_io_map_unmappable */
 +#endif
  				newVideoVirt = ml_io_map_unmappable((vm_map_offset_t)new_vinfo.v_physaddr, newMapSize, flags);   /* Allocate address space for framebuffer */
  #if defined(ARM64_BOARD_CONFIG_SWEET)
  				sweet_fb_mark(7, 2, newVideoVirt ? 0xff00ff00 : 0xffff0000);
-+				sweet_fb_mark(3, 6, newVideoVirt ? 0xff00ff00 : 0xffff0000); /* green: mapped, red: failed */
++				sweet_fb_mark(3, 3, newVideoVirt ? 0xff00ff00 : 0xffff0000); /* green: mapped, red: failed */
  #endif
  			}
  			new_vinfo.v_baseaddr = newVideoVirt + boot_vinfo->v_offset;                     /* Set the new framebuffer address */
@@ -44,11 +44,11 @@ index 2d9c067..7e51185 100644
  			gc_ops.show_cursor  = vc_reverse_cursor;
  			gc_ops.update_color = vc_update_color;
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+			sweet_fb_mark(4, 6, 0xffff00ff);        /* magenta: before gc_initialize */
++			sweet_fb_mark(4, 3, 0xffff00ff);        /* magenta: before gc_initialize */
 +#endif
  			gc_initialize(&vinfo);
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+			sweet_fb_mark(5, 6, 0xff00ffff);        /* cyan: after gc_initialize */
++			sweet_fb_mark(5, 3, 0xff00ffff);        /* cyan: after gc_initialize */
 +#endif
  		}
  	}
@@ -58,45 +58,94 @@ index 2d9c067..7e51185 100644
  #endif
  	}
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+	sweet_fb_mark(6, 6, 0xffffff00);            /* yellow: initialize_screen returned */
++	sweet_fb_mark(6, 3, 0xffffff00);            /* yellow: initialize_screen returned */
 +#endif
  }
  
  void vcattach(void); /* XXX gcc 4 warning cleanup */
 diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
-index 30cc680..3d16c68 100644
+index 30cc680..18e8cd4 100644
 --- a/pexpert/arm/pe_init.c
 +++ b/pexpert/arm/pe_init.c
-@@ -698,8 +698,14 @@ PE_create_console(void)
+@@ -272,6 +272,9 @@ pe_init_fill_buffer_from_property(DTEntry entry, const char *property_name, char
+ static void
+ check_for_panic_log(void)
+ {
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	sweet_fb_mark(0, 4, 0xff00ff00);        /* green: check_for_panic_log entered */
++#endif
+ #ifdef PLATFORM_PANIC_LOG_PADDR
+ 	gPanicBase = ml_io_map_wcomb(PLATFORM_PANIC_LOG_PADDR, PLATFORM_PANIC_LOG_SIZE);
+ 	panic_text_len = PLATFORM_PANIC_LOG_SIZE - sizeof(struct embedded_panic_header);
+@@ -315,6 +318,9 @@ check_for_panic_log(void)
+ 	}
+ 
+ 	gPanicBase = ml_io_map_wcomb(reg_prop[0], panic_region_length[0]);
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	sweet_fb_mark(1, 4, gPanicBase ? 0xff0000ff : 0xffff0000); /* blue: pram mapped, red: map failed */
++#endif
+ 
+ 	/* Deduct the size of the panic header from the panic region size */
+ 	panic_text_len = panic_region_length[0] - sizeof(struct embedded_panic_header);
+@@ -335,6 +341,9 @@ check_for_panic_log(void)
+ 
+ #endif
+ 	panic_info = (struct embedded_panic_header *)gPanicBase;
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	sweet_fb_mark(2, 4, 0xffffff00);        /* yellow: about to read the panic magic */
++#endif
+ 
+ 	/* Check if a shared memory console is running in the panic buffer */
+ 	if (panic_info->eph_magic == 'SHMC') {
+@@ -354,9 +363,18 @@ check_for_panic_log(void)
+ 		printf("iBoot didn't extract panic log from previous session crash, this is bad\n");
+ 	}
+ 
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	sweet_fb_mark(3, 4, 0xffffffff);        /* white: panic magic read survived */
++#endif
+ 	/* Clear panic region */
+ 	CleanPoC_DcacheRegion_Force(gPanicBase, gPanicSize);
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	sweet_fb_mark(4, 4, 0xffff00ff);        /* magenta: dcache clean done */
++#endif
+ 	bzero((void *)gPanicBase, gPanicSize);
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	sweet_fb_mark(5, 4, 0xff00ffff);        /* cyan: panic region cleared */
++#endif
+ }
+ 
+ int
+@@ -698,8 +716,14 @@ PE_create_console(void)
  	 * Do this before the VRAM is trashed.
  	 */
  	check_for_panic_log();
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+	sweet_fb_mark(7, 6, 0xff0000ff);        /* blue: check_for_panic_log returned */
++	sweet_fb_mark(7, 3, 0xff0000ff);        /* blue: check_for_panic_log returned */
 +#endif
  
  	if (PE_state.video.v_display) {
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+		sweet_fb_mark(8, 6, 0xff00ff00);    /* green: video display present */
++		sweet_fb_mark(8, 3, 0xff00ff00);    /* green: video display present */
 +#endif
  #if defined(ARM64_BOARD_CONFIG_SWEET)
  		/*
  		 * sweet: the shim can only pass a physical framebuffer address,
-@@ -713,9 +719,18 @@ PE_create_console(void)
+@@ -713,9 +737,18 @@ PE_create_console(void)
  		fb.v_baseAddr |= 1;
  		PE_initialize_console(&fb, kPEGraphicsMode);
  		sweet_fb_mark(5, 2, 0xff00ffff);    /* cyan: framebuffer mapped */
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+		sweet_fb_mark(9, 6, 0xffffffff);    /* white: PE_initialize_console returned */
++		sweet_fb_mark(9, 3, 0xffffffff);    /* white: PE_initialize_console returned */
 +#endif
  		initialize_screen(NULL, kPETextScreen);
  		sweet_fb_mark(6, 2, 0xff00ff00);    /* green: text console requested */
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+		sweet_fb_mark(10, 6, 0xffff00ff);   /* magenta: kPETextScreen returned */
++		sweet_fb_mark(10, 3, 0xffff00ff);   /* magenta: kPETextScreen returned */
 +#endif
  		sweet_fb_console_ready = 1;
 +#if defined(ARM64_BOARD_CONFIG_SWEET)
-+		sweet_fb_mark(11, 6, 0xff00ffff);   /* cyan: console ready */
++		sweet_fb_mark(11, 3, 0xff00ffff);   /* cyan: console ready */
 +#endif
  #else
  		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
