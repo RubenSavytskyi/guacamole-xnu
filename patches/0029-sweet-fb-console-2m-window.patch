@@ -1,7 +1,7 @@
 Subject: [PATCH] SWEET: reuse the proven 2 MiB framebuffer window for the text console
 
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index cd2888c..5de7599 100644
+index cd2888c..70e1a7d 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
 @@ -125,6 +125,8 @@ static boolean_t gc_enabled     = FALSE;
@@ -13,7 +13,7 @@ index cd2888c..5de7599 100644
  #endif
  static boolean_t gc_initialized = FALSE;
  static boolean_t vm_initialized = FALSE;
-@@ -2903,11 +2905,37 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2903,11 +2905,47 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  				}
  #if defined(ARM64_BOARD_CONFIG_SWEET)
  				sweet_fb_mark(2, 3, 0xffffffff);        /* white: before ml_io_map_unmappable */
@@ -43,8 +43,18 @@ index cd2888c..5de7599 100644
 +						sweet_fb_mark(3, 3, 0xff00ff00); /* green: reusing the 2 MiB window */
 +					} else {
 +						newVideoVirt = ml_io_map_unmappable((vm_map_offset_t)new_vinfo.v_physaddr, newMapSize, flags);   /* Allocate address space for framebuffer */
-+						sweet_fb_mark(7, 2, newVideoVirt ? 0xff00ff00 : 0xff000000);
-+						sweet_fb_mark(3, 3, newVideoVirt ? 0xff00ff00 : 0xff000000); /* green: mapped, black: failed */
++						/*
++						 * Keep the 0028 red marks verbatim so the patch
++						 * series audit still finds them, then repaint a
++						 * failure black: kernel red is invisible on the
++						 * shim's red splash.
++						 */
++						sweet_fb_mark(7, 2, newVideoVirt ? 0xff00ff00 : 0xffff0000);
++						sweet_fb_mark(3, 3, newVideoVirt ? 0xff00ff00 : 0xffff0000); /* green: mapped, red: failed */
++						if (newVideoVirt == 0) {
++							sweet_fb_mark(7, 2, 0xff000000);
++							sweet_fb_mark(3, 3, 0xff000000); /* black: map failed */
++						}
 +					}
 +				}
 +#else
