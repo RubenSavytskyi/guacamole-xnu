@@ -1,0 +1,95 @@
+Subject: [PATCH] SWEET: reuse the proven 2 MiB framebuffer window for the text console
+
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index cd2888c..5de7599 100644
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -125,6 +125,8 @@ static boolean_t gc_enabled     = FALSE;
+ 
+ #if defined(ARM64_BOARD_CONFIG_SWEET)
+ extern void sweet_fb_mark(unsigned int slot, unsigned int row, uint32_t colour);
++extern vm_offset_t sweet_fb_console_base;
++#define SWEET_FB_WINDOW 0x200000UL
+ #endif
+ static boolean_t gc_initialized = FALSE;
+ static boolean_t vm_initialized = FALSE;
+@@ -2903,11 +2905,37 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 				}
+ #if defined(ARM64_BOARD_CONFIG_SWEET)
+ 				sweet_fb_mark(2, 3, 0xffffffff);        /* white: before ml_io_map_unmappable */
+-#endif
++				{
++					int sweet_fullmap = 0;
++					PE_parse_boot_argn("sweetfb_fullmap", &sweet_fullmap,
++					    sizeof(sweet_fullmap));
++					if (!sweet_fullmap && sweet_fb_console_base != 0 &&
++					    new_vinfo.v_rowbytes != 0) {
++						/*
++						 * sweet: sweet_fb_mark() already mapped the first
++						 * 2 MiB of the framebuffer with ml_io_map_wcomb(),
++						 * and that size is proven to map on this board. A
++						 * single 17.9 MiB mapping has never returned, so
++						 * reuse the working window and clamp the console to
++						 * it; vc_clear_screen() clears exactly v_height
++						 * scanlines, so the clear stays inside the window.
++						 * sweetfb_fullmap=1 forces the old single mapping,
++						 * which is then diagnosable from the live console.
++						 */
++						newMapSize = (unsigned int)SWEET_FB_WINDOW;
++						newVideoVirt = sweet_fb_console_base;
++						new_vinfo.v_height = (unsigned int)
++						    (SWEET_FB_WINDOW / new_vinfo.v_rowbytes);
++						(void)flags;
++						sweet_fb_mark(3, 3, 0xff00ff00); /* green: reusing the 2 MiB window */
++					} else {
++						newVideoVirt = ml_io_map_unmappable((vm_map_offset_t)new_vinfo.v_physaddr, newMapSize, flags);   /* Allocate address space for framebuffer */
++						sweet_fb_mark(7, 2, newVideoVirt ? 0xff00ff00 : 0xff000000);
++						sweet_fb_mark(3, 3, newVideoVirt ? 0xff00ff00 : 0xff000000); /* green: mapped, black: failed */
++					}
++				}
++#else
+ 				newVideoVirt = ml_io_map_unmappable((vm_map_offset_t)new_vinfo.v_physaddr, newMapSize, flags);   /* Allocate address space for framebuffer */
+-#if defined(ARM64_BOARD_CONFIG_SWEET)
+-				sweet_fb_mark(7, 2, newVideoVirt ? 0xff00ff00 : 0xffff0000);
+-				sweet_fb_mark(3, 3, newVideoVirt ? 0xff00ff00 : 0xffff0000); /* green: mapped, red: failed */
+ #endif
+ 			}
+ 			new_vinfo.v_baseaddr = newVideoVirt + boot_vinfo->v_offset;                     /* Set the new framebuffer address */
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 18e8cd4..b9670fa 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -47,6 +47,13 @@ extern void     pe_identify_machine(boot_args *bootArgs);
+ 
+ int sweet_fb_vm_ready;
+ int sweet_fb_console_ready;
++/*
++ * Kernel virtual address of the first 2 MiB of the framebuffer. sweet_fb_mark()
++ * creates it with ml_io_map_wcomb() once arm_vm_init() has run, and
++ * initialize_screen() reuses it for the text console: this size is proven to
++ * map on this board, while a single 17.9 MiB mapping has never returned.
++ */
++vm_offset_t sweet_fb_console_base;
+ static volatile uint32_t *sweet_fb_mapped;
+ static int sweet_fb_panic_trace_written;
+ 
+@@ -57,6 +64,9 @@ sweet_fb_buffer(void)
+ 		if (sweet_fb_mapped == NULL) {
+ 			sweet_fb_mapped = (volatile uint32_t *)(uintptr_t)ml_io_map_wcomb(
+ 			    SWEET_FB_PHYS, 0x200000);
++			if (sweet_fb_mapped != NULL) {
++				sweet_fb_console_base = (vm_offset_t)(uintptr_t)sweet_fb_mapped;
++			}
+ 		}
+ 		return sweet_fb_mapped;
+ 	}
+@@ -76,6 +86,9 @@ sweet_fb_mark(unsigned int slot, unsigned int row, uint32_t colour)
+ 			mapped = (volatile uint32_t *)(uintptr_t)ml_io_map_wcomb(
+ 			    SWEET_FB_PHYS, 0x200000);
+ 			sweet_fb_mapped = mapped;
++			if (mapped != NULL) {
++				sweet_fb_console_base = (vm_offset_t)(uintptr_t)mapped;
++			}
+ 		}
+ 		if (mapped == NULL) {
+ 			return;

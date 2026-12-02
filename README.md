@@ -21,7 +21,7 @@ and the whole kernel compiles without pointer authentication.
 ## Layout
 
 ```
-patches/   0001..0028 applied in order; 0015-0019 trace early boot, 0020 disables unsupported Apple CPMU access, 0027 fixes the bootloader entropy request, 0028 traces the panic-log probe and the console/framebuffer setup
+patches/   0001..0029 applied in order; 0015-0019 trace early boot, 0020 disables unsupported Apple CPMU access, 0027 fixes the bootloader entropy request, 0028 traces the panic-log probe and the console/framebuffer setup, 0029 reuses the proven 2 MiB framebuffer window for the text console
 ci/        pac_count.py, dsc_hist.py, their tests and rule tables
 .github/   tahoe-xnu.yml: pinned darwin-xnu-build (DXB) + macos-15-intel
 ```
@@ -58,6 +58,7 @@ ci/        pac_count.py, dsc_hist.py, their tests and rule tables
 | 0026 | osfmk/arm64/arm_vm_init.c | adds row-11 checkpoints through physical-memory sizing and physmap-slide setup; diagnostics only |
 | 0027 | osfmk/prng/prng_random.c | SWEET asks the device tree for `SEED_SIZE` (64) bytes of bootloader entropy instead of `4*SEED_SIZE` and zero-fills the tail; removes the `early_random()` panic `Expected 256 seed bytes from bootloader, but got 64` |
 | 0028 | osfmk/console/video_console.c, pexpert/arm/pe_init.c | adds row-3 checkpoints around `PE_create_console()` → `initialize_screen()` → `ml_io_map_unmappable()` → `gc_initialize()` → `kPETextScreen`, and row-4 checkpoints around `check_for_panic_log()` → `ml_io_map_wcomb(/pram)` → magic read → dcache clean → `bzero`; diagnostics only |
+| 0029 | osfmk/console/video_console.c, pexpert/arm/pe_init.c | publishes the proven 2 MiB WCOMB framebuffer mapping as `sweet_fb_console_base` and makes `initialize_screen()` reuse it for the text console, clamping `v_height` to 364 scanlines so `vc_clear_screen()` stays inside the window; the single 17.9 MiB map is the prime suspect for the `initialize_screen()` hang. A map failure now marks black (`0xff000000`) instead of invisible red, and `sweetfb_fullmap=1` restores the old full-size mapping for diagnosis from a live console |
 
 Run `44400572741` linked down to five missing symbols; patch 0013 adds the
 non-Apple runtime paths. Run `44406649506` produced a kernel artifact but failed
