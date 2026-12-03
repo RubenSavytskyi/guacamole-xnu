@@ -1,0 +1,109 @@
+Subject: [PATCH] SWEET: force the console geometry and prove where it writes
+
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index 70e1a7d..056ac73 100644
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -127,6 +127,18 @@ static boolean_t gc_enabled     = FALSE;
+ extern void sweet_fb_mark(unsigned int slot, unsigned int row, uint32_t colour);
+ extern vm_offset_t sweet_fb_console_base;
+ #define SWEET_FB_WINDOW 0x200000UL
++/*
++ * 0030: raw geometry captured before it is forced, plus the first
++ * framebuffer pixel sampled before and after the console clear. The marks in
++ * row 6 are painted after gc_enable(TRUE), so they survive the clear and say
++ * exactly which assumption was wrong.
++ */
++static unsigned int sweet_diag_depth;
++static unsigned int sweet_diag_rowbytes;
++static unsigned int sweet_diag_height;
++static unsigned int sweet_diag_phys;
++static uint32_t     sweet_diag_pixel_before;
++static uint32_t     sweet_diag_pixel_after;
+ #endif
+ static boolean_t gc_initialized = FALSE;
+ static boolean_t vm_initialized = FALSE;
+@@ -2924,9 +2936,24 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 						 */
+ 						newMapSize = (unsigned int)SWEET_FB_WINDOW;
+ 						newVideoVirt = sweet_fb_console_base;
++						sweet_diag_depth = new_vinfo.v_depth;
++						sweet_diag_rowbytes = new_vinfo.v_rowbytes;
++						sweet_diag_height = new_vinfo.v_height;
++						sweet_diag_phys = (unsigned int)new_vinfo.v_physaddr;
+ 						new_vinfo.v_height = (unsigned int)
+ 						    (SWEET_FB_WINDOW / new_vinfo.v_rowbytes);
+ 						(void)flags;
++						/*
++						 * 0030: the console must use the geometry that
++						 * the shim actually programs (guacamole: 1440 x
++						 * 3120, stride 5760, 32 bpp) and the proven
++						 * 2 MiB window, whatever the boot structs claim.
++						 */
++						new_vinfo.v_depth = 32;
++						new_vinfo.v_rowbytes = 5760;
++						new_vinfo.v_width = 1440;
++						new_vinfo.v_height = (unsigned int)
++						    (SWEET_FB_WINDOW / 5760);
+ 						sweet_fb_mark(3, 3, 0xff00ff00); /* green: reusing the 2 MiB window */
+ 					} else {
+ 						newVideoVirt = ml_io_map_unmappable((vm_map_offset_t)new_vinfo.v_physaddr, newMapSize, flags);   /* Allocate address space for framebuffer */
+@@ -2939,6 +2966,13 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ #endif
+ 			}
+ 			new_vinfo.v_baseaddr = newVideoVirt + boot_vinfo->v_offset;                     /* Set the new framebuffer address */
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++			if (makeMapping && sweet_fb_console_base != 0) {
++				new_vinfo.v_baseaddr = sweet_fb_console_base;
++				sweet_diag_pixel_before =
++				    *(volatile uint32_t *)(uintptr_t)sweet_fb_console_base;
++			}
++#endif
+ 		}
+ 
+ #if defined(__x86_64__)
+@@ -3076,6 +3110,44 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 		gc_enable( TRUE );
+ #if defined(ARM64_BOARD_CONFIG_SWEET)
+ 		sweet_fb_mark(9, 2, 0xffffff00);    /* yellow: text console enabled */
++		/*
++		 * 0030: gc_enable(TRUE) has just cleared vinfo.v_height scanlines.
++		 * Read the first pixel back and paint one row of verdict blocks
++		 * below the cleared band, so the result survives the clear.
++		 */
++		if (vinfo.v_depth == 32 && vinfo.v_baseaddr != 0 &&
++		    vinfo.v_baseaddr == sweet_fb_console_base) {
++			volatile uint32_t *band =
++			    (volatile uint32_t *)(uintptr_t)vinfo.v_baseaddr;
++			unsigned int i;
++
++			sweet_diag_pixel_after = band[0];
++			for (i = 0; i < 48 * 1440; i++) {
++				band[250 * 1440 + i] = 0xffffffff;
++			}
++		} else {
++			sweet_diag_pixel_after = 0xdeadbeef;
++		}
++		sweet_fb_mark(0, 6, (vinfo.v_depth == 32) ? 0xff00ff00 : 0xffff0000);
++		sweet_fb_mark(1, 6, (vinfo.v_rowbytes == 5760) ? 0xff00ff00 : 0xffff0000);
++		sweet_fb_mark(2, 6, (vinfo.v_height == 364) ? 0xff00ff00 : 0xffff0000);
++		sweet_fb_mark(3, 6, (vinfo.v_baseaddr == sweet_fb_console_base) ?
++		    0xff00ff00 : 0xffff0000);
++		sweet_fb_mark(4, 6, 0xffffffff);        /* white: painted after the clear */
++		sweet_fb_mark(5, 6, (sweet_diag_pixel_after == 0) ?
++		    0xff00ff00 : 0xffff0000);           /* green: clear wrote black */
++		sweet_fb_mark(6, 6, (sweet_diag_pixel_before != 0) ?
++		    0xff00ff00 : 0xffff0000);           /* green: splash at console base */
++		sweet_fb_mark(7, 6, ((sweet_diag_pixel_before == 0xffff0000) ||
++		    (sweet_diag_pixel_before == 0x00ff0000)) ?
++		    0xffffff00 : 0xffffffff);           /* yellow: splash was red */
++		kprintf("sweet0030: d=%u rb=%u h=%u rows=%u cols=%u base=%llx cb=%llx px0=%x px1=%x raw d=%u rb=%u h=%u pa=%x\n",
++		    vinfo.v_depth, vinfo.v_rowbytes, vinfo.v_height, vinfo.v_rows,
++		    vinfo.v_columns, (unsigned long long)vinfo.v_baseaddr,
++		    (unsigned long long)sweet_fb_console_base,
++		    sweet_diag_pixel_before, sweet_diag_pixel_after,
++		    sweet_diag_depth, sweet_diag_rowbytes, sweet_diag_height,
++		    sweet_diag_phys);
+ #endif
+ 		break;
+ 
